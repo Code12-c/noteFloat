@@ -15,6 +15,31 @@ enum TaskSection: String {
     case main = "Main", side = "Side"
     static let template = main.rawValue + "\n" + side.rawValue
     static let initialSelection = NSRange(location:main.rawValue.utf16.count, length:0)
+
+    // Compare the two original headings, not just the presence of their names.
+    // A replacement may change the length of Main's body and shift Side.
+    static func permits(_ changes: [NSValue], replacements: [String], in text: String) -> Bool {
+        let rows = Row.parse(text)
+        guard let top = rows.first, top.section == .main,
+              let divider = rows.first(where: { $0.section == .side }) else { return true }
+        guard changes.count == replacements.count else { return false }
+        let result = NSMutableString(string:text)
+        var sideStart = divider.range.location
+        for (value, replacement) in zip(changes, replacements).reversed() {
+            let range = value.rangeValue
+            guard NSMaxRange(range) <= result.length,
+                  range.location >= NSMaxRange(top.range) else { return false }
+            if NSMaxRange(range) <= divider.range.location {
+                sideStart += replacement.utf16.count - range.length
+            } else if range.location < NSMaxRange(divider.range) {
+                return false
+            }
+            result.replaceCharacters(in:range, with:replacement)
+        }
+        let updated = Row.parse(result as String)
+        return updated.first?.section == .main &&
+            updated.first(where:{ $0.section == .side })?.range.location == sideStart
+    }
 }
 
 struct Note: Codable {
@@ -34,6 +59,18 @@ struct Note: Codable {
         if isBlank {
             text = TaskSection.template
             editing = true
+        } else {
+            // Upgrade older notes without losing any existing tasks or timer offsets.
+            let rows = Row.parse(text)
+            if rows.first?.section != .main {
+                let prefix = TaskSection.main.rawValue + "\n"
+                text = prefix + text
+                session?.index += prefix.utf16.count
+            }
+            if !rows.contains(where:{ $0.section == .side }) {
+                if text.last?.isNewline != true { text += "\n" }
+                text += TaskSection.side.rawValue
+            }
         }
         guard text == TaskSection.template else { return nil }
         return TaskSection.initialSelection
@@ -50,10 +87,10 @@ struct Row {
     let bullet: Bool
     var canFocus:Bool { task && !done && !body.trimmingCharacters(in:.whitespaces).isEmpty }
     var check: Int { mark.location + 3 }
-    var isSection: Bool {
-        // Bare labels keep the default editor uncluttered. Also accept Markdown headings.
-        mark.location == range.location && (mark.length == 0 || heading > 0)
-            && TaskSection(rawValue:body) != nil
+    var isSection: Bool { section != nil }
+    var section: TaskSection? {
+        guard mark.location == range.location, mark.length == 0 || heading > 0 else { return nil }
+        return TaskSection(rawValue:body)
     }
 
     static let pattern = try! NSRegularExpression(pattern: #"^([ \t]*)(?:([-*] \[[ xX]\] )|(#{1,6} )|([-*] )|(> ))"#)

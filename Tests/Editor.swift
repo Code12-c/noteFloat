@@ -1,10 +1,18 @@
 import AppKit
 
+// Load isolated rendering fixtures without treating them as user edits.
+func loadFixture(_ text:String, into app:App) {
+    let e = app.editor
+    e.string = text
+    e.setSelectedRange(NSRange(location:text.utf16.count, length:0))
+    app.textDidChange(Notification(name:NSText.didChangeNotification, object:e))
+}
+
 func exerciseSections(_ app: App) throws {
     let e = app.editor
     let newline = #selector(NSResponder.insertNewline(_:))
     func replace(_ text: String) {
-        e.insertText(text, replacementRange:NSRange(location:0, length:e.string.utf16.count))
+        loadFixture(text, into:app)
     }
     func type(_ text: String) { e.insertText(text, replacementRange:e.selectedRange()) }
     func pressReturn() { e.doCommand(by:newline) }
@@ -20,7 +28,25 @@ func exerciseSections(_ app: App) throws {
     }
     saved.text = "旧便签\n- [ ] Keep"
     saved.session = Session(index:4)
-    precondition(saved.prepareForOpening() == nil && saved.text == "旧便签\n- [ ] Keep" && saved.session?.index == 4)
+    precondition(saved.prepareForOpening() == nil && saved.text == "Main\n旧便签\n- [ ] Keep\nSide" && saved.session?.index == 9)
+
+    _ = saved.prepareForOpening()
+    precondition(saved.text == "Main\n旧便签\n- [ ] Keep\nSide" && saved.session?.index == 9)
+    for pos in [0, 1, 4, 5, 6, 9] {
+        e.setSelectedRange(NSRange(location:pos, length:0))
+        e.deleteBackward(nil)
+        e.deleteForward(nil)
+        type("改")
+        precondition(e.string == TaskSection.template && app.note.text == e.string)
+    }
+    e.selectAll(nil)
+    e.deleteBackward(nil)
+    precondition(e.string == TaskSection.template)
+    e.selectAll(nil)
+    type("paste over everything")
+    precondition(e.string == TaskSection.template)
+    e.setSelectedRange(start)
+    print("PASS: protected section labels, line boundaries, select-all and replacement")
 
     let manager = e.undoManager!
     let grouped = manager.groupsByEvent
@@ -35,6 +61,20 @@ func exerciseSections(_ app: App) throws {
     manager.groupsByEvent = grouped
     manager.removeAllActions()
 
+    replace(TaskSection.template)
+    e.setSelectedRange(NSRange(location:6,length:0))
+    e.setMarkedText("拼", selectedRange:NSRange(location:1,length:0), replacementRange:e.selectedRange())
+    precondition(e.string == TaskSection.template, "Marked text changed the heading")
+    e.unmarkText()
+    e.setSelectedRange(NSRange(location:6,length:0))
+    app.insertTask()
+    precondition(e.string == "Main\nSide\n  - [ ] ")
+    type("正常编辑")
+    e.deleteBackward(nil)
+    precondition(e.string == "Main\nSide\n  - [ ] 正常编")
+    e.setSelectedRange(NSRange(location:3,length:8))
+    e.deleteBackward(nil)
+    precondition(e.string == "Main\nSide\n  - [ ] 正常编")
     for fromReading in [false, true] {
         replace("\n")
         precondition(e.string == "\n")
@@ -124,12 +164,13 @@ private func checkCaretPixels(_ e: Editor, _ rect: NSRect, scale: Int) {
 
 func exerciseCaret(_ app: App) {
     let e = app.editor, layout = e.layoutManager!
+    loadFixture("", into:app)
     exerciseBlankLineMovement(e)
     let samples = ["", "\n", "A\n\nB", "中文\r\n\r\nEnglish\r\n", "Main\n  - [ ] 中英 📚\nSide",
                    "# 标题\n**Bold** and `code`\n\n", "e\u{301} 👩‍💻\n下一行"]
     var count = 0
     for sample in samples {
-        e.insertText(sample, replacementRange:NSRange(location:0, length:e.string.utf16.count))
+        loadFixture(sample, into:app)
         if sample == "A\n\nB" {
             let blank = NSRange(location:2, length:0)
             e.setSelectedRange(blank)
@@ -172,7 +213,6 @@ func exerciseCaret(_ app: App) {
 // Read the position during selection changes as well as after typing and restyling.
 // Checking only the final position misses a jump back up to the preceding row.
 private func exerciseBlankLineMovement(_ editor: Editor) {
-    editor.insertText("", replacementRange:NSRange(location:0, length:editor.string.utf16.count))
     func y() -> CGFloat {
         let screen = editor.firstRect(forCharacterRange:editor.selectedRange(), actualRange:nil)
         return editor.convert(editor.window!.convertFromScreen(screen), from:nil).minY

@@ -400,12 +400,22 @@ final class App:NSObject, NSApplicationDelegate, NSTextViewDelegate, NSWindowDel
         let text = editor.string as NSString
         let line = text.lineRange(for:NSRange(location:editor.selectedRange().location,length:0))
         let row = editor.rows.first { $0.range.location == line.location }
+        if let row, row.isSection {
+            editor.setSelectedRange(NSRange(location:NSMaxRange(row.range), length:0))
+            editor.doCommand(by:#selector(NSResponder.insertNewline(_:)))
+            return
+        }
         let pos = row?.mark.location ?? line.location
         // The checklist button toggles a prefix. Never stack a second checkbox.
         let length = row.map { $0.task || $0.bullet ? $0.mark.length : 0 } ?? 0
         let prefix = row?.task == true ? "" : "- [ ] "
         editor.insertText(prefix,replacementRange:NSRange(location:pos,length:length))
         panel.makeFirstResponder(editor)
+    }
+    func textView(_ textView:NSTextView, shouldChangeTextInRanges ranges:[NSValue],
+                  replacementStrings strings:[String]?) -> Bool {
+        guard let strings else { return true }
+        return TaskSection.permits(ranges, replacements:strings, in:textView.string)
     }
     func textView(_ textView:NSTextView,doCommandBy command:Selector)->Bool {
         let selection = editor.selectedRange()

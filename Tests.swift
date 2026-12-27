@@ -57,7 +57,7 @@ func exercise(_ app: App) throws {
     try snapshot("sections")
     exerciseCaret(app)
     let text = "- [ ] 写 **两行** Swift 🐈\n- [x] 复习\n# 标题\n- [ ] 完成报告"
-    app.editor.insertText(text,replacementRange:NSRange(location:0,length:app.editor.string.utf16.count))
+    loadFixture(text, into:app)
     let rows = app.editor.rows
     precondition(rows.count == 4 && rows[1].done && rows[2].heading == 1)
     let a = app.editor.marker(rows[3])

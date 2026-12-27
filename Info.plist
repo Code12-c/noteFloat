@@ -4,8 +4,8 @@
 <key>CFBundleExecutable</key><string>NoteFloat</string>
 <key>CFBundleName</key><string>NoteFloat</string>
 <key>CFBundleIdentifier</key><string>local.phil.NoteFloat</string>
-<key>CFBundleVersion</key><string>11</string>
-<key>CFBundleShortVersionString</key><string>1.9.1</string>
+<key>CFBundleVersion</key><string>12</string>
+<key>CFBundleShortVersionString</key><string>1.9.2</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>NoteFloat</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>

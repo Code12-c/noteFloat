@@ -33,8 +33,8 @@ extension App {
                 if delay > 1.2 && phase == 1 { hidden = !p.isVisible; self.show(); phase = 2 }
                 if delay > 2.15 && phase == 2 {
                     reopened = visible
-                    self.editor.insertText(editorText,replacementRange:NSRange(location:0,length:self.editor.string.utf16.count))
-                    inputOK = p.firstResponder === self.editor && self.note.text == editorText
+                    self.editor.insertText("\n" + editorText,replacementRange:NSRange(location:self.editor.string.utf16.count,length:0))
+                    inputOK = p.firstResponder === self.editor && self.note.text.hasSuffix("\n" + editorText)
                     self.pin()
                     phase = 3
                 }
