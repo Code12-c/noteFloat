@@ -1,0 +1,8 @@
+.module-cache/
+NoteFloat.app/
+NoteFloat.iconset/
+.test-note
+.DS_Store
+.snapshots/
+NoteFloatQA*.app/
+.fullscreen-test/
