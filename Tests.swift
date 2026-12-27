@@ -16,8 +16,27 @@ func exercise(_ app: App) throws {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
         context.cgContext.scaleBy(x:CGFloat(rep.pixelsWide)/v.bounds.width,y:CGFloat(rep.pixelsHigh)/v.bounds.height)
+        // Composite the transparent editor separately, as the window does. Flattening
+        // the two layers into one drawing pass would erase the surface under the text.
+        let editor = app.editor
+        let showEditor = !app.scroll.isHidden
+        if showEditor { app.scroll.isHidden = true }
         v.displayIgnoringOpacity(v.bounds,in:context)
+        if showEditor {
+            app.scroll.isHidden = false
+            let visible = editor.visibleRect
+            let target = editor.convert(visible, to:v)
+            let text = editor.bitmapImageRepForCachingDisplay(in:visible)!
+            editor.setHover(hover)
+            editor.cacheDisplay(in:visible, to:text)
+            context.cgContext.draw(text.cgImage!, in:NSRect(x:target.minX, y:v.bounds.height-target.maxY,
+                                                          width:target.width, height:target.height))
+        }
         NSGraphicsContext.restoreGraphicsState()
+        if showEditor {
+            let x = rep.pixelsWide - 20, y = rep.pixelsHigh / 2
+            precondition(rep.colorAt(x:x,y:y)!.alphaComponent > 0.7, "Missing surface behind editor")
+        }
         // Catch a blank document even if all text layout metrics look correct.
         let scale = CGFloat(rep.pixelsHigh)/v.bounds.height
         let inset = Int(scale * 34)

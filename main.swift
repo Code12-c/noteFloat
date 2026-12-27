@@ -127,6 +127,7 @@ final class App:NSObject, NSApplicationDelegate, NSTextViewDelegate, NSWindowDel
         editor.isAutomaticQuoteSubstitutionEnabled = false
         editor.isAutomaticDashSubstitutionEnabled = false
         editor.isAutomaticTextReplacementEnabled = false
+        editor.wantsLayer = true
         editor.drawsBackground = false
         editor.isHorizontallyResizable = true; editor.isVerticallyResizable = true
         editor.maxSize = NSSize(width:1000000,height:1000000)
@@ -427,6 +428,12 @@ final class App:NSObject, NSApplicationDelegate, NSTextViewDelegate, NSWindowDel
         editor.insertText(newline + prefix + " [ ] ",replacementRange:selection)
         return true
     }
+    func textViewDidChangeSelection(_ notification:Notification) {
+        editor.finishCaretLayout()
+        guard let old = notification.userInfo?["NSOldSelectedCharacterRange"] as? NSValue,
+              old.rangeValue.length == 0, old.rangeValue != editor.selectedRange() else { return }
+        editor.invalidateCaretLine(at:old.rangeValue.location)
+    }
     func textDidChange(_ notification:Notification) {
         guard !editor.hasMarkedText() else {return}
         note.text = editor.string
@@ -440,6 +447,14 @@ final class App:NSObject, NSApplicationDelegate, NSTextViewDelegate, NSWindowDel
         let prior = panel.animationBehavior
         panel.animationBehavior = .none
         defer { panel.animationBehavior = prior }
+        if noteHidden && !hidden && note.isBlank {
+            // Only reset at an explicit reopen, never between keystrokes.
+            if !note.editing { note.editing = true; refresh() }
+            editor.breakUndoCoalescing()
+            editor.insertText(TaskSection.template, replacementRange:NSRange(location:0, length:editor.string.utf16.count))
+            editor.setSelectedRange(TaskSection.initialSelection)
+            editor.breakUndoCoalescing()
+        }
         noteHidden = hidden
         if hidden {
             if pop.isShown { pop.close() }
@@ -514,6 +529,11 @@ let application = NSApplication.shared
 let delegate = App()
 application.delegate = delegate
 #if TEST
+if CommandLine.arguments.contains("--saved-newline") {
+    var saved = Note()
+    saved.text = "\n"
+    try JSONEncoder().encode(saved).write(to:delegate.file)
+}
 delegate.applicationDidFinishLaunching(Notification(name:NSApplication.didFinishLaunchingNotification))
 #else
 application.setActivationPolicy(.regular)

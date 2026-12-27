@@ -12,9 +12,12 @@ func exerciseSections(_ app: App) throws {
     precondition(e.string == "Main\nSide" && e.selectedRange() == NSRange(location:4, length:0))
     var saved = try JSONDecoder().decode(Note.self, from:Data(contentsOf:app.file))
     precondition(saved.text == e.string)
-    saved.text = ""
-    let start = saved.prepareForOpening()
-    precondition(saved.text == e.string && start == e.selectedRange())
+    let start = e.selectedRange()
+    for blank in ["", "\n", "\r\n", " \t\n\n", "\u{3000}"] {
+        saved.text = blank
+        saved.editing = false
+        precondition(saved.prepareForOpening() == start && saved.text == e.string && saved.editing)
+    }
     saved.text = "旧便签\n- [ ] Keep"
     saved.session = Session(index:4)
     precondition(saved.prepareForOpening() == nil && saved.text == "旧便签\n- [ ] Keep" && saved.session?.index == 4)
@@ -31,6 +34,17 @@ func exerciseSections(_ app: App) throws {
     precondition(e.string == "Main\n  - [ ] \nSide" && e.selectedRange().location == 13)
     manager.groupsByEvent = grouped
     manager.removeAllActions()
+
+    for fromReading in [false, true] {
+        replace("\n")
+        precondition(e.string == "\n")
+        if fromReading { app.mode() }
+        app.hideNote()
+        app.show()
+        precondition(e.isEditable && e.string == "Main\nSide" && e.selectedRange() == start)
+        let reopened = try JSONDecoder().decode(Note.self, from:Data(contentsOf:app.file))
+        precondition(reopened.text == e.string && reopened.editing)
+    }
 
     replace("Main\nSide")
     e.setSelectedRange(NSRange(location:2, length:0))
@@ -75,8 +89,7 @@ func exerciseSections(_ app: App) throws {
     print("PASS: new and saved notes, Main/Side, Return, undo/redo, indentation, selection, focus and completion")
 }
 
-// Simulate a backing-store repaint limited to the rectangle reported by TextKit.
-// A caret drawn past that boundary leaves pixels behind when it blinks or moves.
+// Repaint through the editor's own layer. The test must not erase the caret for it.
 private func checkCaretPixels(_ e: Editor, _ rect: NSRect, scale: Int) {
     let width = 8 * scale, height = Int(ceil(rect.height + 24)) * scale
     let image = NSBitmapImageRep(bitmapDataPlanes:nil, pixelsWide:width, pixelsHigh:height,
@@ -93,22 +106,25 @@ private func checkCaretPixels(_ e: Editor, _ rect: NSRect, scale: Int) {
     cg.translateBy(x:3 - floor(rect.minX), y:8 - floor(rect.minY))
     var caret = rect
     caret.size.width = 1 / CGFloat(scale)
-    func hasInk() -> Bool {
-        for y in 0..<height {
-            let row = image.bitmapData!.advanced(by:image.bytesPerRow * y)
-            for x in 0..<width where row[4 * x + 3] != 0 { return true }
-        }
-        return false
+    func pixels() -> Data { Data(bytes:image.bitmapData!, count:height * image.bytesPerRow) }
+    func repaint() {
+        cg.saveGState()
+        cg.clip(to:caret.integral)
+        e.layer!.draw(in:cg)
+        cg.restoreGState()
     }
+    repaint()
+    let textOnly = pixels()
     e.drawInsertionPoint(in:caret, color:e.insertionPointColor, turnedOn:true)
-    precondition(hasInk(), "Missing caret at \(e.selectedRange())")
+    precondition(pixels() != textOnly, "Missing caret at \(e.selectedRange())")
     e.drawInsertionPoint(in:caret, color:e.insertionPointColor, turnedOn:false)
-    cg.clear(caret.integral)
-    precondition(!hasInk(), "Stray caret pixels at \(e.selectedRange()) on \(scale)x")
+    repaint()
+    precondition(pixels() == textOnly, "Stray caret pixels at \(e.selectedRange()) on \(scale)x")
 }
 
 func exerciseCaret(_ app: App) {
     let e = app.editor, layout = e.layoutManager!
+    exerciseBlankLineMovement(e)
     let samples = ["", "\n", "A\n\nB", "中文\r\n\r\nEnglish\r\n", "Main\n  - [ ] 中英 📚\nSide",
                    "# 标题\n**Bold** and `code`\n\n", "e\u{301} 👩‍💻\n下一行"]
     var count = 0
@@ -151,4 +167,39 @@ func exerciseCaret(_ app: App) {
     }
     precondition(!app.panel.isVisible)
     print("PASS: \(count) caret positions at 1x and 2x, blank lines, CRLF, headings, CJK, emoji and inline code")
+}
+
+// Read the position during selection changes as well as after typing and restyling.
+// Checking only the final position misses a jump back up to the preceding row.
+private func exerciseBlankLineMovement(_ editor: Editor) {
+    editor.insertText("", replacementRange:NSRange(location:0, length:editor.string.utf16.count))
+    func y() -> CGFloat {
+        let screen = editor.firstRect(forCharacterRange:editor.selectedRange(), actualRange:nil)
+        return editor.convert(editor.window!.convertFromScreen(screen), from:nil).minY
+    }
+    let first = y()
+    var positions: [CGFloat] = []
+    let center = NotificationCenter.default
+    let observer = center.addObserver(forName:NSTextView.didChangeSelectionNotification,
+                                      object:editor, queue:nil) { _ in positions.append(y()) }
+    defer { center.removeObserver(observer) }
+    func move(_ command:Selector, to target:CGFloat) {
+        positions.removeAll()
+        editor.doCommand(by:command)
+        precondition(!positions.isEmpty && positions.allSatisfy { abs($0-target) < 0.5 },
+                     "Unexpected intermediate positions \(positions), expected \(target)")
+        precondition(abs(y()-target) < 0.5)
+        editor.style(read:false, color:editor.ink)
+        precondition(abs(y()-target) < 0.5, "Caret jumped during styling")
+    }
+    let next = first + editor.layoutManager!.defaultLineHeight(for:NSFont.systemFont(ofSize:16)) + 7
+    move(#selector(NSResponder.insertNewline(_:)), to:next)
+    for _ in 0..<10 {
+        move(#selector(NSResponder.moveUp(_:)), to:first)
+        move(#selector(NSResponder.moveDown(_:)), to:next)
+    }
+    move(#selector(NSResponder.insertNewline(_:)), to:next + (next-first))
+    move(#selector(NSResponder.deleteBackward(_:)), to:next)
+    move(#selector(NSResponder.deleteBackward(_:)), to:first)
+    print("PASS: single-step caret movement through Return, arrows, restyling and Backspace")
 }

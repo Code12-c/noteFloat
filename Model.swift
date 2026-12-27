@@ -14,6 +14,7 @@ struct Session: Codable {
 enum TaskSection: String {
     case main = "Main", side = "Side"
     static let template = main.rawValue + "\n" + side.rawValue
+    static let initialSelection = NSRange(location:main.rawValue.utf16.count, length:0)
 }
 
 struct Note: Codable {
@@ -26,11 +27,16 @@ struct Note: Codable {
     var frame: String?
     var session: Session?
 
-    // Seed an empty note only at launch. Never rewrite saved text or shift task offsets.
+    // A note containing only Return, spaces or tabs also looks empty to the user.
+    var isBlank: Bool { text.allSatisfy(\.isWhitespace) }
+
     mutating func prepareForOpening() -> NSRange? {
-        if text.isEmpty { text = TaskSection.template }
+        if isBlank {
+            text = TaskSection.template
+            editing = true
+        }
         guard text == TaskSection.template else { return nil }
-        return NSRange(location:TaskSection.main.rawValue.utf16.count, length:0)
+        return TaskSection.initialSelection
     }
 }
 

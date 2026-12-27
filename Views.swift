@@ -97,8 +97,17 @@ final class Editor: NSTextView {
         }
         store.endEditing()
         typingAttributes = normal
-        insertionPointColor = ink
+        if insertionPointColor != ink { insertionPointColor = ink }
+        finishCaretLayout()
         needsDisplay = true
+    }
+
+    // TextKit may still report the previous row for the extra fragment after a
+    // trailing newline. Resolve it before AppKit positions the insertion point.
+    func finishCaretLayout() {
+        guard selectedRange().location == textStorage?.length, !hasMarkedText(),
+              let container = textContainer else { return }
+        layoutManager?.ensureLayout(for:container)
     }
 
     struct Target {
@@ -191,7 +200,29 @@ final class Editor: NSTextView {
         let center = baseline - (font.ascender + font.descender)/2
         return NSRect(x:textContainerOrigin.x + rect.minX,y:(textContainerOrigin.y + center-9).rounded(),width:18,height:18)
     }
+    // The old insertion point can belong to the extra empty line after a final Return.
+    // Repaint that row as well as the one AppKit schedules for the new selection.
+    func invalidateCaretLine(at position: Int) {
+        guard let layout = layoutManager, let store = textStorage, position <= store.length else { return }
+        let line: NSRect
+        if position == store.length && layout.extraLineFragmentTextContainer != nil {
+            line = layout.extraLineFragmentUsedRect
+        } else {
+            guard store.length > 0 else { return }
+            let glyph = layout.glyphIndexForCharacter(at:min(position, store.length - 1))
+            line = layout.lineFragmentUsedRect(forGlyphAt:glyph, effectiveRange:nil)
+        }
+        let row = NSRect(x:visibleRect.minX, y:textContainerOrigin.y + line.minY,
+                         width:visibleRect.width, height:line.height)
+        let dirty = row.insetBy(dx:0, dy:-1).intersection(visibleRect)
+        if !dirty.isEmpty { setNeedsDisplay(dirty) }
+    }
+
     override func draw(_ rect:NSRect) {
+        // The editor has its own transparent layer above the note's gray surface.
+        if let context = NSGraphicsContext.current, context.isDrawingToScreen {
+            context.cgContext.clear(rect)
+        }
         drawHover()
         super.draw(rect)
         guard !isEditable else {return}
